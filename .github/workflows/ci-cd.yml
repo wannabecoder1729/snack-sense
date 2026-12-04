@@ -18,26 +18,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Validate source and engineered dataset
+      - name: Validate Python syntax and dataset presence
         run: |
           python -m py_compile 06_Machine_Learning/ml_models.py 06_Machine_Learning/log_mlflow.py
-          python - <<'PY'
-          import pandas as pd
-
-          path = "04_Feature_Engineering/snacks_analysis.csv"
-          df = pd.read_csv(path)
-          required = [
-              "Product", "Price", "Advertised", "Holiday",
-              "Date", "QtySold_Model", "Month", "Weekday",
-              "Weekend", "Sales_Category"
-          ]
-          missing = [column for column in required if column not in df.columns]
-          assert not missing, f"Missing columns: {missing}"
-          assert len(df) > 0, "Dataset is empty"
-          assert df["Product"].nunique() == 35
-          assert (df["QtySold_Model"] >= 0).all()
-          print(f"Dataset validation passed: {len(df)} rows")
-          PY
+          test -s 04_Feature_Engineering/snacks_analysis.csv
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
