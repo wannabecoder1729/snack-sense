@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.sas7bdat
+09_Results/
+06_Machine_Learning/saved_models/
+08_Dashboard/snack_sense_dashboard.html
+_site/
+.venv/
+.ipynb_checkpoints/

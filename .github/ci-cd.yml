@@ -1,0 +1,101 @@
+name: CI-CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install flake8
+
+      - name: Lint (syntax errors and undefined names only)
+        run: flake8 06_Machine_Learning 08_Dashboard --select=E9,F63,F7,F82 --show-source
+
+      - name: Validate engineered dataset
+        run: |
+          python - <<'EOF'
+          import pandas as pd
+          df = pd.read_csv("04_Feature_Engineering/snacks_analysis.csv")
+          need = ["Product","Price","Advertised","Holiday","Date","QtySold_Model","Month","Weekday","Weekend","Sales_Category"]
+          missing = [c for c in need if c not in df.columns]
+          assert not missing, f"Missing columns: {missing}"
+          assert len(df) == 35770, f"Expected 35770 rows, got {len(df)}"
+          assert df["Product"].nunique() == 35, "Expected 35 products"
+          assert (df["QtySold_Model"] >= 0).all(), "Negative values in QtySold_Model"
+          assert set(df["Sales_Category"]) == {"No Sales","Low","Medium","High"}, "Unexpected categories"
+          print("Dataset checks passed")
+          EOF
+
+      - name: Train and evaluate models
+        run: python 06_Machine_Learning/ml_models.py
+
+      - name: Check models beat the baselines
+        run: |
+          python - <<'EOF'
+          import pandas as pd
+          r = pd.read_csv("09_Results/regression_comparison.csv")
+          c = pd.read_csv("09_Results/classification_comparison.csv")
+          base_r = r.loc[r.Model == "Baseline (product mean)", "Test_RMSE"].iloc[0]
+          best_r = r.loc[r.Model != "Baseline (product mean)", "Test_RMSE"].min()
+          base_c = c.loc[c.Model == "Majority-class baseline", "Test_Macro_F1"].iloc[0]
+          best_c = c.loc[c.Model != "Majority-class baseline", "Test_Macro_F1"].max()
+          assert best_r < base_r, f"No regression model beats baseline ({best_r} vs {base_r})"
+          assert best_c > base_c, f"No classifier beats baseline ({best_c} vs {base_c})"
+          print("Quality gates passed")
+          EOF
+
+      - name: Build dashboard
+        run: python 08_Dashboard/build_dashboard.py
+
+      - name: Upload results as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: snack-sense-results
+          path: |
+            09_Results/
+            08_Dashboard/snack_sense_dashboard.html
+
+      - name: Prepare Pages site
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          mkdir _site
+          cp 08_Dashboard/snack_sense_dashboard.html _site/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
