@@ -1,0 +1,10 @@
+.git
+.github
+.venv
+__pycache__
+*.py[cod]
+.ipynb_checkpoints
+mlruns
+09_Results
+06_Machine_Learning/saved_models
+08_Dashboard/snack_sense_dashboard.html
