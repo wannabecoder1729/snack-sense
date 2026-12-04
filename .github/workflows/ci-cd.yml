@@ -1,4 +1,4 @@
-name: Snack Sense CI/CD
+name: Snack Sense MLOps CI/CD
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   train-and-validate:
-    name: Train and log with MLflow
+    name: Train, log MLflow, and test backend
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -20,13 +20,17 @@ jobs:
 
       - name: Validate Python syntax and dataset presence
         run: |
-          python -m py_compile 06_Machine_Learning/ml_models.py 06_Machine_Learning/log_mlflow.py
+          python -m py_compile \
+            06_Machine_Learning/ml_models.py \
+            06_Machine_Learning/log_mlflow.py \
+            backend/main.py \
+            tests/test_api.py
           test -s 04_Feature_Engineering/snacks_analysis.csv
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build training image
+      - name: Build training and serving image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -35,14 +39,41 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Run training and log MLflow runs
+      - name: Run training, MLflow logging, and API test suite
         run: |
           mkdir -p 09_Results mlruns 06_Machine_Learning/saved_models
           docker run --rm \
             --volume "$GITHUB_WORKSPACE/09_Results:/app/09_Results" \
             --volume "$GITHUB_WORKSPACE/mlruns:/app/mlruns" \
             --volume "$GITHUB_WORKSPACE/06_Machine_Learning/saved_models:/app/06_Machine_Learning/saved_models" \
-            snack-sense:ci
+            snack-sense:ci \
+            sh -c "python 06_Machine_Learning/ml_models.py && python 06_Machine_Learning/log_mlflow.py && python -m pytest -v"
+
+      - name: Smoke test containerized FastAPI backend
+        run: |
+          docker run -d --name snack-sense-smoke -p 10000:10000 snack-sense:ci
+          trap 'docker logs snack-sense-smoke || true; docker rm -f snack-sense-smoke || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:10000/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          echo "=== /health ==="
+          curl -fsS http://127.0.0.1:10000/health
+          echo ""
+          echo "=== /metadata ==="
+          curl -fsS http://127.0.0.1:10000/metadata
+          echo ""
+          echo "=== /metrics ==="
+          curl -fsS http://127.0.0.1:10000/metrics >/dev/null
+          echo "=== /mlflow/runs ==="
+          curl -fsS http://127.0.0.1:10000/mlflow/runs >/dev/null
+          echo "=== POST /predict ==="
+          curl -fsS -X POST http://127.0.0.1:10000/predict \
+            -H "Content-Type: application/json" \
+            -d '{"product":"Cheese puffs","price":1.49,"advertised":1,"holiday":0,"date":"2026-12-05"}'
+          echo ""
 
       - name: Save training outputs and MLflow tracking data
         uses: actions/upload-artifact@v4
@@ -57,7 +88,7 @@ jobs:
 
   publish-image:
     name: Publish image to GitHub Container Registry
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: train-and-validate
     runs-on: ubuntu-latest
     permissions:
@@ -87,3 +118,29 @@ jobs:
             ghcr.io/${{ github.repository }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy-render:
+    name: Deploy backend to Render
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    needs: [train-and-validate, publish-image]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render Deploy Hook
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::warning::RENDER_DEPLOY_HOOK_URL secret is not set; skipping Render deploy trigger."
+            {
+              echo "### Render Deployment Skipped"
+              echo "Set the \`RENDER_DEPLOY_HOOK_URL\` repository secret (from Render Service -> Settings -> Deploy Hook) to enable automatic Render deployments."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          response=$(curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL")
+          echo "Render deploy triggered: $response"
+          {
+            echo "### Render Deployment Triggered"
+            echo "Render accepted the deploy hook for commit \`${{ github.sha }}\`."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: snack-sense-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: MLFLOW_TRACKING_URI
+        value: file:/app/mlruns
+      - key: MLFLOW_EXPERIMENT_NAME
+        value: snack-sense
+      - key: PYTHONUNBUFFERED
+        value: "1"
