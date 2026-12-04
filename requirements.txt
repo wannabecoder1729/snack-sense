@@ -3,3 +3,4 @@ numpy
 scikit-learn
 matplotlib
 joblib
+mlflow>=2.12,<3
