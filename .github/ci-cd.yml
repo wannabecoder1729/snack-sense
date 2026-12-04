@@ -1,19 +1,10 @@
-name: CI-CD
+name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
-
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -32,7 +23,7 @@ jobs:
           pip install flake8
 
       - name: Lint (syntax errors and undefined names only)
-        run: flake8 06_Machine_Learning 08_Dashboard --select=E9,F63,F7,F82 --show-source
+        run: flake8 06_Machine_Learning --select=E9,F63,F7,F82 --show-source
 
       - name: Validate engineered dataset
         run: |
@@ -67,35 +58,8 @@ jobs:
           print("Quality gates passed")
           EOF
 
-      - name: Build dashboard
-        run: python 08_Dashboard/build_dashboard.py
-
-      - name: Upload results as artifact
+      - name: Upload results
         uses: actions/upload-artifact@v4
         with:
           name: snack-sense-results
-          path: |
-            09_Results/
-            08_Dashboard/snack_sense_dashboard.html
-
-      - name: Prepare Pages site
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: |
-          mkdir _site
-          cp 08_Dashboard/snack_sense_dashboard.html _site/index.html
-
-      - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        with:
-          path: _site
-
-  deploy:
-    needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          path: 09_Results/
